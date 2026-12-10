@@ -1,7 +1,10 @@
 <?php namespace NpmWeb\LaravelHealthCheck;
 
 use Illuminate\Contracts\Container\Container;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Manager;
+use NpmWeb\LaravelHealthCheck\Checks\HealthCheckInterface;
 use NpmWeb\LaravelHealthCheck\Checks\DatabaseHealthCheck;
 use NpmWeb\LaravelHealthCheck\Checks\FilesystemHealthCheck;
 use NpmWeb\LaravelHealthCheck\Checks\FlysystemHealthCheck;
@@ -29,21 +32,122 @@ class HealthCheckManager extends Manager {
     public function configuredChecks() {
         if ($this->checks === null) {
             $this->checks = [];
-            foreach( $this->config as $driver => $checkConfig ) {
-                // check if multiple or just one
-                if (is_array($checkConfig)) {
-                    foreach( $checkConfig as $key => $config ) {
-                        $instance = $this->createInstance( $driver, $config );
-                        $instance->setInstanceName(is_string($key)?$key:$config);
-                        $this->checks[] = $instance;
-                    }
-                } else {
-                    $instance = $this->createInstance( $driver, $checkConfig );
-                    $this->checks[] = $instance;
-                }
+            foreach ($this->checkDefinitions() as $definition) {
+                $this->checks[] = $this->buildCheck($definition);
             }
         }
         return $this->checks;
+    }
+
+    /**
+     * Names of the configured checks, without instantiating any of them.
+     *
+     * @return string[]
+     */
+    public function configuredCheckNames() {
+        return array_map(function ($definition) {
+            return $definition['name'];
+        }, $this->checkDefinitions());
+    }
+
+    /**
+     * Instantiates only the check with the given name.
+     *
+     * @param  string  $name
+     * @return HealthCheckInterface|null  null when no check has that name
+     */
+    public function configuredCheck($name) {
+        foreach ($this->checkDefinitions() as $definition) {
+            if ($definition['name'] === $name) {
+                return $this->buildCheck($definition);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Runs a check, reusing its result for `cache_ttl` seconds so that the
+     * number of real backend operations does not follow the request rate.
+     * Concurrent callers wait on a lock instead of all running the check.
+     *
+     * @param  HealthCheckInterface  $check
+     * @return bool
+     */
+    public function runCheck(HealthCheckInterface $check) {
+        $ttl = (int) (config(self::$packageName.'.cache_ttl', 30));
+        if ($ttl <= 0) {
+            return $this->safeCheck($check);
+        }
+
+        $key = self::$packageName.':result:'.$check->getName();
+        try {
+            $cached = Cache::get($key);
+            if ($cached !== null) {
+                return (bool) $cached;
+            }
+            return (bool) Cache::lock($key.':lock', 30)->block(10, function () use ($check, $key, $ttl) {
+                $cached = Cache::get($key);
+                if ($cached !== null) {
+                    return (bool) $cached;
+                }
+                $result = $this->safeCheck($check);
+                Cache::put($key, $result ? 1 : 0, $ttl);
+                return $result;
+            });
+        } catch (\Throwable $e) {
+            // No usable cache or lock: report the check as failed rather than
+            // running it unbounded.
+            Log::error(__METHOD__.':: cannot reuse result for '.$check->getName().': '.get_class($e));
+            return false;
+        }
+    }
+
+    protected function safeCheck(HealthCheckInterface $check) {
+        try {
+            return (bool) $check->check();
+        } catch (\Throwable $e) {
+            Log::error(__METHOD__.':: check '.$check->getName().' failed: '.get_class($e));
+            return false;
+        }
+    }
+
+    /**
+     * Flattens the config into one entry per check instance.
+     *
+     * @return array of ['driver' => string, 'config' => mixed, 'instance' => string|null, 'name' => string]
+     */
+    protected function checkDefinitions() {
+        $definitions = [];
+        foreach ((array) $this->config as $driver => $checkConfig) {
+            // check if multiple or just one
+            if (is_array($checkConfig)) {
+                foreach ($checkConfig as $key => $config) {
+                    $instance = is_string($key) ? $key : $config;
+                    $definitions[] = [
+                        'driver' => $driver,
+                        'config' => $config,
+                        'instance' => $instance,
+                        'name' => $driver.($instance == 'default' ? '' : '.'.$instance),
+                    ];
+                }
+            } else {
+                $definitions[] = [
+                    'driver' => $driver,
+                    'config' => $checkConfig,
+                    'instance' => null,
+                    'name' => $driver,
+                ];
+            }
+        }
+        return $definitions;
+    }
+
+    protected function buildCheck(array $definition) {
+        $instance = $this->createInstance($definition['driver'], $definition['config']);
+        if ($definition['instance'] !== null) {
+            $instance->setInstanceName($definition['instance']);
+        }
+        return $instance;
     }
 
     /**

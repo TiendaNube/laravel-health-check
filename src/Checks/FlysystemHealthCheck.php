@@ -1,6 +1,7 @@
 <?php namespace NpmWeb\LaravelHealthCheck\Checks;
 
 use Exception;
+use Illuminate\Support\Arr;
 use League\Flysystem\FileSystem;
 use League\Flysystem\Adapter\Ftp as FtpAdapter;
 use League\Flysystem\Sftp\SftpAdapter;
@@ -23,9 +24,9 @@ class FlysystemHealthCheck extends AbstractHealthCheck {
     protected function createFlysystem( $config ) {
         if (is_array($config)) {
             if (array_key_exists('driver',$config)) {
-                $driver = array_pull($config,'driver');
+                $driver = Arr::pull($config,'driver');
             } else if (array_key_exists('adapter',$config)) {
-                $driver = array_pull($config,'adapter');
+                $driver = Arr::pull($config,'adapter');
             } else {
                 // misconfigured
                 throw new Exception('Must specify the Flystem adapter in the configuration, but configured keys are ['.implode(",", array_keys($config)). ']');
@@ -33,7 +34,7 @@ class FlysystemHealthCheck extends AbstractHealthCheck {
         } else if (is_string($config)) {
             // using a config from Laravel's filesystem
             $fsConfig = \Config::get('filesystems.disks.' . $config);
-            $driver = array_pull($fsConfig,'driver');
+            $driver = Arr::pull($fsConfig,'driver');
             $config = $fsConfig;
         }
 
@@ -50,9 +51,13 @@ class FlysystemHealthCheck extends AbstractHealthCheck {
     public function check() {
         Log::debug(__METHOD__.'()');
         try {
-            $files = $this->flysystem->listContents();
-            return ( $files !== false && !empty($files));
-        } catch( Exception $e ) {
+            // Read at most the first entry of a non-recursive root listing:
+            // enough to prove the backend answers, bounded however big it is.
+            foreach ($this->flysystem->listContents('', false) as $entry) {
+                break;
+            }
+            return true;
+        } catch( \Throwable $e ) {
             Log::error(__METHOD__.':: Exception getting files: '.$e->getMessage()) ;
             return false;
         }

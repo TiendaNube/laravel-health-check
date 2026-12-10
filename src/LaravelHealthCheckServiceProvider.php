@@ -2,6 +2,7 @@
 
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\Route;
+use NpmWeb\LaravelHealthCheck\Controllers\HealthCheckController;
 
 class LaravelHealthCheckServiceProvider extends ServiceProvider {
 
@@ -23,40 +24,46 @@ class LaravelHealthCheckServiceProvider extends ServiceProvider {
     /**
      * Bootstrap the application events.
      *
-     * Binds an array of HealthCheckInterface to 'health-checks' in IoC
-     *
-     * There can be multiple instances of a type of check. If so,
-     * the config for that check will be an array of arrays; if it's a single,
-     * instance name defaults to "default" and config is array of vals
+     * The HTTP routes are only registered when the host turns them on with
+     * `laravel-health-check.routes.enabled`, and they always carry the
+     * middleware the host configures in `laravel-health-check.routes.middleware`.
      *
      * @return void
      */
-    public function boot() //Router $router)
+    public function boot()
     {
         $this->publishes([ $this->configFilePath => config_path('laravel-health-check.php')]);
-        $this->loadViewsFrom(__DIR__.'../views', 'laravel-health-check');
-        $this->mergeConfigFrom( $this->configFilePath, 'laravel-health-check' );
+        $this->loadViewsFrom(__DIR__.'/../views', 'laravel-health-check');
 
-        Route::resource(
-            'monitor/health',
-            'NpmWeb\LaravelHealthCheck\Controllers\HealthCheckController',
-            ['only' => ['index','show']]
-        );
-
-        $this->app->bind('health-checks', function($app) {
-            $manager = new HealthCheckManager($app);
-            return $manager->configuredChecks();
-        });
+        $routes = (array) config('laravel-health-check.routes', []);
+        if (!empty($routes['enabled'])) {
+            $prefix = trim($routes['prefix'] ?? 'monitor/health', '/');
+            Route::middleware((array) ($routes['middleware'] ?? []))
+                ->group(function () use ($prefix) {
+                    Route::get($prefix, [HealthCheckController::class, 'index']);
+                    Route::get($prefix.'/{health}', [HealthCheckController::class, 'show']);
+                });
+        }
     }
 
     /**
      * Register the service provider.
      *
+     * Binds an array of HealthCheckInterface to 'health-checks' in IoC
+     *
      * @return void
      */
     public function register()
     {
-        // do nothing
+        $this->mergeConfigFrom( $this->configFilePath, 'laravel-health-check' );
+
+        $this->app->singleton(HealthCheckManager::class, function ($app) {
+            return new HealthCheckManager($app);
+        });
+
+        $this->app->bind('health-checks', function ($app) {
+            return $app->make(HealthCheckManager::class)->configuredChecks();
+        });
     }
 
 }
