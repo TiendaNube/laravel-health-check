@@ -23,6 +23,13 @@ return array(
      */
     'cache_ttl' => 30,
 
+    /*
+     * Lease, in seconds, of the lock that stops concurrent callers from running
+     * the same check at once. Keep it above the slowest check; checks with
+     * their own time bound (webservice) get a longer lease automatically.
+     */
+    'lock_seconds' => 60,
+
     'checks' => array(
         // true will test default db, connection name(s) will test that conn
         'database' => true,

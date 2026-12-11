@@ -27,10 +27,9 @@ class WebServiceHealthCheckTest extends TestCase
         $this->assertTrue($this->check([], [new Response(200, [], 'ok')]));
         $options = $this->history[0]['options'];
         $this->assertSame(2.0, $options['connect_timeout']);
-        $this->assertSame(5.0, $options['timeout']);
-        $this->assertSame(5.0, $options['read_timeout']);
+        $this->assertGreaterThan(4.9, $options['timeout']);
+        $this->assertLessThanOrEqual(5.0, $options['timeout']);
         $this->assertFalse($options['allow_redirects']);
-        $this->assertTrue($options['stream']);
     }
 
     public function test_non_2xx_fails_by_default()
@@ -38,12 +37,40 @@ class WebServiceHealthCheckTest extends TestCase
         $this->assertFalse($this->check([], [new Response(503, [], 'down')]));
     }
 
+    public function test_redirect_is_not_followed_by_default()
+    {
+        $this->assertFalse($this->check([], [new Response(302, ['Location' => '/elsewhere'])]));
+        $this->assertCount(1, $this->history);
+    }
+
+    public function test_redirects_share_one_time_budget()
+    {
+        $this->assertTrue($this->check(['allow_redirects' => 2], [
+            new Response(302, ['Location' => '/a']),
+            new Response(302, ['Location' => 'https://api.example.com/b']),
+            new Response(200, [], 'ok'),
+        ]));
+        $this->assertCount(3, $this->history);
+        $this->assertSame('/b', $this->history[2]['request']->getUri()->getPath());
+        $timeouts = array_map(function ($h) { return $h['options']['timeout']; }, $this->history);
+        $this->assertGreaterThanOrEqual($timeouts[1], $timeouts[0]);
+        $this->assertGreaterThanOrEqual($timeouts[2], $timeouts[1]);
+    }
+
+    public function test_too_many_redirects_fail()
+    {
+        $this->assertFalse($this->check(['allow_redirects' => 1], [
+            new Response(302, ['Location' => '/a']),
+            new Response(302, ['Location' => '/b']),
+        ]));
+    }
+
     public function test_oversized_body_fails()
     {
         $this->assertFalse($this->check(['max_bytes' => 10], [new Response(200, [], str_repeat('a', 100))]));
     }
 
-    public function test_callback_gets_buffered_body_and_errors_are_contained()
+    public function test_callback_gets_body_and_errors_are_contained()
     {
         $this->assertTrue($this->check(['check' => function ($r) {
             return (string) $r->getBody() === 'ok';

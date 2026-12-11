@@ -48,7 +48,8 @@ class MailHealthCheck extends AbstractHealthCheck {
         try {
             // Cache::add is atomic: only one caller per interval gets to send.
             if (!Cache::add($gateKey, 1, $this->interval)) {
-                return (bool) Cache::get($resultKey, true);
+                // No stored result (send in flight, or storing it failed): not healthy.
+                return (bool) Cache::get($resultKey, false);
             }
         } catch( \Throwable $e ) {
             Log::error('Mail health check '.$this->getName().' cannot enforce its send interval: '.get_class($e));

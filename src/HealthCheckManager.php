@@ -85,7 +85,7 @@ class HealthCheckManager extends Manager {
             if ($cached !== null) {
                 return (bool) $cached;
             }
-            return (bool) Cache::lock($key.':lock', 30)->block(10, function () use ($check, $key, $ttl) {
+            return (bool) Cache::lock($key.':lock', $this->lockSeconds($check))->block(10, function () use ($check, $key, $ttl) {
                 $cached = Cache::get($key);
                 if ($cached !== null) {
                     return (bool) $cached;
@@ -100,6 +100,20 @@ class HealthCheckManager extends Manager {
             Log::error(__METHOD__.':: cannot reuse result for '.$check->getName().': '.get_class($e));
             return false;
         }
+    }
+
+    /**
+     * Lock lease for a check run. It must outlast the run, or a second caller
+     * could take the expired lock and run the check again in parallel. Checks
+     * that enforce their own time bound get a lease longer than that bound;
+     * the others get `lock_seconds` (default 60).
+     */
+    protected function lockSeconds(HealthCheckInterface $check) {
+        $seconds = (int) config(self::$packageName.'.lock_seconds', 60);
+        if (method_exists($check, 'maxDuration') && $check->maxDuration() !== null) {
+            $seconds = max($seconds, (int) ceil($check->maxDuration()) + 5);
+        }
+        return max(1, $seconds);
     }
 
     protected function safeCheck(HealthCheckInterface $check) {

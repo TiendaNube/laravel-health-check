@@ -46,4 +46,11 @@ class MailHealthCheckTest extends TestCase
         $this->assertFalse($check->check());
         $this->assertFalse($check->check());
     }
+
+    public function test_missing_stored_result_is_not_healthy()
+    {
+        Mail::shouldReceive('send')->never();
+        \Illuminate\Support\Facades\Cache::add('laravel-health-check:mail:mail:sent', 1, 600);
+        $this->assertFalse($this->makeCheck(['method' => 'send', 'interval' => 600])->check());
+    }
 }

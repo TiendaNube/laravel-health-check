@@ -13,6 +13,8 @@ class LaravelHealthCheckServiceProvider extends ServiceProvider {
      */
     protected $defer = false;
 
+    const DEFAULT_ROUTE_MIDDLEWARE = ['throttle:60,1'];
+
     protected $configFilePath;
 
     public function __construct($app)
@@ -38,7 +40,12 @@ class LaravelHealthCheckServiceProvider extends ServiceProvider {
         $routes = (array) config('laravel-health-check.routes', []);
         if (!empty($routes['enabled'])) {
             $prefix = trim($routes['prefix'] ?? 'monitor/health', '/');
-            Route::middleware((array) ($routes['middleware'] ?? []))
+            // mergeConfigFrom() is shallow: a host 'routes' array without a
+            // 'middleware' key must still get the default throttle.
+            $middleware = array_key_exists('middleware', $routes)
+                ? (array) $routes['middleware']
+                : self::DEFAULT_ROUTE_MIDDLEWARE;
+            Route::middleware($middleware)
                 ->group(function () use ($prefix) {
                     Route::get($prefix, [HealthCheckController::class, 'index']);
                     Route::get($prefix.'/{health}', [HealthCheckController::class, 'show']);
