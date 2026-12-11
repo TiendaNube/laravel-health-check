@@ -27,4 +27,12 @@ abstract class AbstractHealthCheck implements HealthCheckInterface {
         );
     }
 
+    /**
+     * Longest time check() can take, in seconds, when the check enforces a
+     * bound itself; null when it does not.
+     */
+    public function maxDuration() {
+        return null;
+    }
+
 }
